@@ -1,4 +1,5 @@
 import { handlePublic } from "./routes/public.js";
+import { handleAdmin } from "./routes/admin.js";
 import { page } from "./lib/layout.js";
 import { html } from "./lib/html.js";
 
@@ -14,6 +15,9 @@ export default {
     if (!env.DB) return new Response("D1 (DB) が未設定です。wrangler.jsonc を確認してください。", { status: 503 });
 
     try {
+      if (url.pathname === "/admin" || url.pathname.startsWith("/admin/")) {
+        return await handleAdmin(request, env, url);
+      }
       return await handlePublic(request, env, url);
     } catch (err) {
       console.error(err);
