@@ -1,0 +1,3 @@
+# ローカル開発用。`.dev.vars` にコピーして使う(.dev.vars は git に入らない)。
+# localhost でだけ有効になる、Access 認証のバイパス。
+DEV_BYPASS_AUTH=1

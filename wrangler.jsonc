@@ -1,0 +1,29 @@
+{
+  "name": "home-rimdev",
+  "main": "src/index.js",
+  "compatibility_date": "2026-11-01",
+  // public/ の静的ファイル(CSS・JS・アイコン)は Worker を通さず直接配信される。
+  // それ以外のパスは src/index.js が HTML を組み立てて返す。
+  "assets": { "directory": "./public" },
+  "d1_databases": [
+    {
+      "binding": "DB",
+      "database_name": "home-rimdev",
+      // `npx wrangler d1 create home-rimdev` で出た database_id に置き換える
+      "database_id": "REPLACE_WITH_YOUR_D1_ID",
+      "migrations_dir": "migrations"
+    }
+  ],
+  "vars": {
+    "SITE_NAME": "rimdev",
+    "OWNER_NAME": "rimsky-yamatov",
+    // Cloudflare Access(/admin の保護)。README の手順で設定後に埋める。
+    // 空のままだと /admin は 503 を返して閉じたままになる。
+    "TEAM_DOMAIN": "",
+    "POLICY_AUD": "",
+    // Turnstile(相互リンク申請のスパム対策)。空なら無効。
+    // 有効にするときは TURNSTILE_SECRET を `wrangler secret put` で登録する。
+    "TURNSTILE_SITEKEY": ""
+  },
+  "observability": { "enabled": true }
+}
