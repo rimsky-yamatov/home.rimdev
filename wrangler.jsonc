@@ -10,7 +10,7 @@
       "binding": "DB",
       "database_name": "home-rimdev",
       // `npx wrangler d1 create home-rimdev` で出た database_id に置き換える
-      "database_id": "REPLACE_WITH_YOUR_D1_ID",
+      "database_id": "a31688db-6818-4821-8dde-c9f7c3c68645",
       "migrations_dir": "migrations"
     }
   ],
