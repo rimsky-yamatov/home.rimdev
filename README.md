@@ -5,7 +5,7 @@ Cloudflare Workers と D1 で動く個人ホームページ。
 - ページ: 自己紹介 `/` / 活動記録 `/log` / リンク・相互リンク `/links` / RSS `/feed.xml`
 - 活動記録は D1 に Markdown で保存し、`/admin` から書く(再デプロイ不要)
 - 相互リンクは訪問者が申請 → `/admin/requests` で承認
-- `/admin` は Cloudflare Access で保護(Worker 側でも JWT を検証)
+- `/admin` はパスワード、または Cloudflare Access で保護(設定するまでは閉じたまま)
 
 ## ファイル構成
 
@@ -65,10 +65,26 @@ git commit -am "chore: D1 の database_id を設定" && git push
 
 マイグレーションがビルド権限で通らないときは、手元で `npm run migrate:remote` を一度実行する。
 
-## 5. 管理画面を Cloudflare Access で守る
+## 5. 管理画面の認証(どちらか一方)
 
-**独自ドメインが必要。** workers.dev のままだと Access は「サイト全体」にしか掛けられず、
-公開ページまで閉じてしまうため、`/admin` だけを守れない。ドメインを Cloudflare に追加したうえで:
+`/admin` は、設定が無いうちは 503 で閉じたままになる。次のどちらかを設定する。
+両方入れた場合は Access だけが使われる。
+
+### A. パスワード(独自ドメイン不要)
+
+1. Cloudflare ダッシュボード → Workers & Pages → `home-rimdev` → **Settings** → **Variables and Secrets** → Add
+   - タイプ: **Secret**、名前: `ADMIN_PASSWORD`、値: 長いパスワード(16文字以上を推奨)
+   - Settings の中の **Build** 側の変数ではなく、Worker 本体の変数に入れる
+2. 保存して再デプロイ(Secret を足すと自動で反映される)
+3. `https://<サイト>/admin` を開くとログイン画面が出る
+
+仕組み: パスワードが合うと、署名つきの Cookie(7日間、HttpOnly・Secure・SameSite=Strict)を発行する。
+同じIPから5回まちがえると15分は受け付けない。パスワードを変えると、既存のログインは全て無効になる。
+画面左のログアウトでも Cookie を消せる。
+
+### B. Cloudflare Access(独自ドメインが必要)
+
+workers.dev のままだと、Access で `/admin` だけを守ることができない。ドメインを Cloudflare に追加したうえで:
 
 1. Workers → home-rimdev → Settings → Domains & Routes → **Custom domain** を追加
 2. Zero Trust → Access → Applications → Add → **Self-hosted**
@@ -83,8 +99,7 @@ git commit -am "chore: D1 の database_id を設定" && git push
 "POLICY_AUD": "<AUD Tag>",
 ```
 
-`TEAM_DOMAIN` と `POLICY_AUD` が空のあいだ、`/admin` は 503 を返して閉じたままになる。
-Access を通っていないリクエストや、期限切れ・別アプリ宛ての JWT も拒否する。
+Access を通っていないリクエストや、期限切れ・別アプリ宛ての JWT は Worker 側でも拒否する。
 
 ## 6. 申請フォームのスパム対策(Turnstile、任意)
 
