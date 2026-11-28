@@ -1,6 +1,6 @@
 import { html, raw } from "../lib/html.js";
 import { page, notFound } from "../lib/layout.js";
-import { requireAdmin, sameOrigin } from "../lib/auth.js";
+import { requireAdmin, sameOrigin, passwordMode, checkPassword, makeSession, sessionCookie, ipKey } from "../lib/auth.js";
 import { renderMarkdown } from "../lib/markdown.js";
 import {
   nowIso,
@@ -26,7 +26,7 @@ const FLASH = {
 
 async function adminPage(env, opts) {
   const row = await env.DB.prepare("SELECT COUNT(*) AS c FROM link_requests").first();
-  return page(env, { ...opts, admin: true, badge: row?.c ?? 0 });
+  return page(env, { ...opts, admin: true, badge: row?.c ?? 0, logout: passwordMode(env) });
 }
 
 const flashNote = (key) => {
@@ -35,6 +35,10 @@ const flashNote = (key) => {
 };
 
 export async function handleAdmin(request, env, url) {
+  if (passwordMode(env) && (url.pathname === "/admin/login" || url.pathname === "/admin/logout")) {
+    return loginRoutes(request, env, url);
+  }
+
   const auth = await requireAdmin(request, env);
   if (auth instanceof Response) return auth;
 
@@ -318,4 +322,65 @@ async function decideRequest(env, id, action) {
   }
   await env.DB.prepare("DELETE FROM link_requests WHERE id = ?").bind(id).run();
   return redirect("/admin/requests?msg=rejected");
+}
+
+/* ---------- パスワードでのログイン(Access を使わない場合) ---------- */
+
+const MAX_FAILURES = 5; // この回数まちがえたら
+const LOCK_MINUTES = 15; // この時間は受け付けない(IPごと)
+
+function loginPage(env, { error, status = 200 } = {}) {
+  return page(env, {
+    title: "ログイン",
+    admin: true,
+    status,
+    body: html`<h1>ログイン</h1>
+${error ? html`<p class="note err" role="alert">${error}</p>` : ""}
+<form method="post" action="/admin/login">
+<div class="field"><label for="pw">パスワード</label><input id="pw" name="password" type="password" required autocomplete="current-password" autofocus></div>
+<button type="submit">ログイン</button>
+</form>`,
+  });
+}
+
+async function loginRoutes(request, env, url) {
+  const read = request.method === "GET" || request.method === "HEAD";
+
+  if (url.pathname === "/admin/logout") {
+    if (request.method !== "POST" || !sameOrigin(request, url)) return new Response("Forbidden", { status: 403 });
+    return new Response(null, {
+      status: 303,
+      headers: { location: "/admin/login", "set-cookie": sessionCookie("", 0) },
+    });
+  }
+
+  if (read) return loginPage(env);
+  if (request.method !== "POST") return new Response("Method Not Allowed", { status: 405 });
+  if (!sameOrigin(request, url)) return new Response("Forbidden", { status: 403 });
+
+  const key = await ipKey(env, request);
+  const now = Date.now();
+  const since = new Date(now - LOCK_MINUTES * 60_000).toISOString();
+
+  await env.DB.prepare("DELETE FROM login_failures WHERE at < ?")
+    .bind(new Date(now - 86_400_000).toISOString())
+    .run();
+  const { c } = await env.DB.prepare("SELECT COUNT(*) AS c FROM login_failures WHERE ip = ? AND at > ?")
+    .bind(key, since)
+    .first();
+  if (c >= MAX_FAILURES) {
+    return loginPage(env, { status: 429, error: `失敗が続いたため、${LOCK_MINUTES}分ほど受け付けません。` });
+  }
+
+  const form = await request.formData();
+  if (!(await checkPassword(env, form.get("password")))) {
+    await env.DB.prepare("INSERT INTO login_failures (ip, at) VALUES (?, ?)").bind(key, new Date(now).toISOString()).run();
+    return loginPage(env, { status: 401, error: "パスワードが違います。" });
+  }
+
+  await env.DB.prepare("DELETE FROM login_failures WHERE ip = ?").bind(key).run();
+  return new Response(null, {
+    status: 303,
+    headers: { location: "/admin", "set-cookie": sessionCookie(await makeSession(env)) },
+  });
 }

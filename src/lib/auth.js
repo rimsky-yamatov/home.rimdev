@@ -1,6 +1,10 @@
 // Cloudflare Access が付ける JWT(Cf-Access-Jwt-Assertion)を Worker 側でも検証する。
 // Access の設定ミスで /admin が素通しになっても、書き込みは通さないための二重の鍵。
 // 設定が足りないときは「開く」のではなく「閉じる」(503)。
+//
+// 認証は2通り(Access の設定があれば Access だけが使われる):
+//   1. Cloudflare Access … TEAM_DOMAIN と POLICY_AUD(独自ドメインが必要)
+//   2. パスワード       … ADMIN_PASSWORD(Secret)。/admin/login から入る。独自ドメイン不要
 
 const enc = new TextEncoder();
 let jwksCache = { at: 0, domain: "", keys: null };
@@ -61,6 +65,52 @@ function cookie(request, name) {
   return m ? m[1] : null;
 }
 
+const toHex = (buf) => [...new Uint8Array(buf)].map((b) => b.toString(16).padStart(2, "0")).join("");
+
+async function hmac(secret, message) {
+  const key = await crypto.subtle.importKey("raw", enc.encode(secret), { name: "HMAC", hash: "SHA-256" }, false, ["sign"]);
+  return toHex(await crypto.subtle.sign("HMAC", key, enc.encode(message)));
+}
+
+function timingSafeEqual(a, b) {
+  if (a.length !== b.length) return false;
+  let diff = 0;
+  for (let i = 0; i < a.length; i++) diff |= a.charCodeAt(i) ^ b.charCodeAt(i);
+  return diff === 0;
+}
+
+const SESSION_DAYS = 7;
+
+export const accessMode = (env) => Boolean(env.TEAM_DOMAIN && env.POLICY_AUD);
+export const passwordMode = (env) => !accessMode(env) && Boolean(env.ADMIN_PASSWORD);
+
+export async function checkPassword(env, input) {
+  // 長さの差から中身が漏れないよう、HMAC にしてから比べる
+  const [a, b] = await Promise.all([hmac("pw-check", String(input ?? "")), hmac("pw-check", env.ADMIN_PASSWORD)]);
+  return timingSafeEqual(a, b);
+}
+
+export async function makeSession(env) {
+  const exp = Math.floor(Date.now() / 1000) + SESSION_DAYS * 86400;
+  return `${exp}.${await hmac(env.ADMIN_PASSWORD, `session.${exp}`)}`;
+}
+
+async function checkSession(env, value) {
+  const [exp, sig] = String(value).split(".");
+  if (!exp || !sig || !(Number(exp) > Date.now() / 1000)) return false;
+  return timingSafeEqual(sig, await hmac(env.ADMIN_PASSWORD, `session.${exp}`));
+}
+
+// パスワードを変えると、これまでのセッションは全て無効になる(署名に使っているため)
+export const sessionCookie = (value, maxAge = SESSION_DAYS * 86400) =>
+  `admin_session=${value}; Path=/admin; HttpOnly; Secure; SameSite=Strict; Max-Age=${maxAge}`;
+
+// ログイン失敗の記録に使う、IP のハッシュ(生のIPは保存しない)
+export async function ipKey(env, request) {
+  const ip = request.headers.get("cf-connecting-ip") ?? "unknown";
+  return (await hmac(env.ADMIN_PASSWORD ?? "x", `ip.${ip}`)).slice(0, 32);
+}
+
 // 通ったら { email }、通らなければ Response を返す
 export async function requireAdmin(request, env) {
   const { hostname } = new URL(request.url);
@@ -70,23 +120,31 @@ export async function requireAdmin(request, env) {
     return { email: "dev@localhost" };
   }
 
-  if (!env.TEAM_DOMAIN || !env.POLICY_AUD) {
-    return new Response("管理画面の認証(TEAM_DOMAIN / POLICY_AUD)が未設定のため閉じています。", {
-      status: 503,
-      headers: { "content-type": "text/plain; charset=utf-8" },
-    });
+  if (accessMode(env)) {
+    const token = request.headers.get("cf-access-jwt-assertion") || cookie(request, "CF_Authorization");
+    if (!token) return new Response("Forbidden", { status: 403 });
+    try {
+      const payload = await verifyJwt(token, env);
+      return { email: payload.email ?? payload.sub ?? "unknown" };
+    } catch (err) {
+      console.warn("access jwt rejected:", err.message);
+      return new Response("Forbidden", { status: 403 });
+    }
   }
 
-  const token = request.headers.get("cf-access-jwt-assertion") || cookie(request, "CF_Authorization");
-  if (!token) return new Response("Forbidden", { status: 403 });
-
-  try {
-    const payload = await verifyJwt(token, env);
-    return { email: payload.email ?? payload.sub ?? "unknown" };
-  } catch (err) {
-    console.warn("access jwt rejected:", err.message);
+  if (env.ADMIN_PASSWORD) {
+    const session = cookie(request, "admin_session");
+    if (session && (await checkSession(env, session))) return { email: "admin" };
+    if (request.method === "GET" || request.method === "HEAD") {
+      return new Response(null, { status: 303, headers: { location: "/admin/login" } });
+    }
     return new Response("Forbidden", { status: 403 });
   }
+
+  return new Response(
+    "管理画面の認証が未設定のため閉じています。ADMIN_PASSWORD(Secret)か、TEAM_DOMAIN と POLICY_AUD(Access)のどちらかを設定してください。",
+    { status: 503, headers: { "content-type": "text/plain; charset=utf-8" } },
+  );
 }
 
 // 管理画面の書き込み(POST)は同じオリジンからだけ受ける(CSRF対策)

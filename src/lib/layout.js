@@ -38,6 +38,7 @@ export function page(env, opts) {
     status = 200,
     turnstile = false,
     badge = 0,
+    logout = false,
   } = opts;
   const site = env.SITE_NAME || "rimdev";
   const owner = env.OWNER_NAME || site;
@@ -70,6 +71,7 @@ ${admin ? html`<meta name="robots" content="noindex">` : ""}
 <a class="mark" href="${admin ? "/admin" : "/"}">${site}</a>
 ${admin ? html`<p class="tag">管理</p>` : ""}
 <nav aria-label="${admin ? "管理メニュー" : "メインメニュー"}">${nav}</nav>
+${logout ? html`<form class="logout" method="post" action="/admin/logout"><button type="submit" class="sub">ログアウト</button></form>` : ""}
 </header>
 <div class="col">
 <main>${body}</main>
