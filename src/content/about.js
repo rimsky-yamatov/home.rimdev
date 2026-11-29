@@ -1,6 +1,6 @@
 // 「自己紹介」ページの本文(Markdown)。ここを書き換えて push すると反映される。
 export const ABOUT_MD = `
-# rimsky-yamatov
+# 荒木知也
 
 14歳。剣道は初段。プログラミング言語が好きで、自分でも言語を作っています。
 
